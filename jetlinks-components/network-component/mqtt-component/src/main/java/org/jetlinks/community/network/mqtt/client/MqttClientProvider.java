@@ -100,11 +100,13 @@ public class MqttClientProvider implements NetworkProvider<MqttClientProperties>
         return convert(properties)
             .map(options -> {
                 mqttClient.setTopicPrefix(properties.getTopicPrefix());
-                mqttClient.setLoading(true);
                 MqttClient client = MqttClient.create(vertx, options);
-                mqttClient.setClient(client);
+                mqttClient.setClient(client, true);
                 client.connect(properties.getRemotePort(), properties.getRemoteHost(), result -> {
-                    mqttClient.setLoading(false);
+                    if (!mqttClient.setLoading(false, client)) {
+                        mqttClient.disconnect(client);
+                        return;
+                    }
                     if (!result.succeeded()) {
                         log.warn("connect mqtt [{}@{}:{}] error",
                                  properties.getClientId(),
