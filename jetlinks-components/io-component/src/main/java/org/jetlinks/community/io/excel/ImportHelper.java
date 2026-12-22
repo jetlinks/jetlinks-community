@@ -72,6 +72,8 @@ public class ImportHelper<T> {
      */
     private int bufferSize = 200;
 
+    private int concurrency = 1;
+
     /**
      * 自定义buffer逻辑
      */
@@ -124,6 +126,11 @@ public class ImportHelper<T> {
         return this;
     }
 
+    public ImportHelper<T> concurrency(int concurrency) {
+        this.concurrency = concurrency;
+        return this;
+    }
+
     public ImportHelper<T> buffer(Function<Flux<Importing<T>>, Flux<? extends Collection<Importing<T>>>> function) {
         this.bufferFunction = function;
         return this;
@@ -169,10 +176,7 @@ public class ImportHelper<T> {
             .parseJsonStream(inputStream, Map.class)
             .map(map -> CastUtil.<Map<String, Object>>cast(map))
             .index(this::createImporting)
-            .as(this::doBuffer)
-            .concatMap(buffer -> this
-                .executeImport(Collections2.filter(buffer, Importing::isSuccess))
-                .thenMany(Flux.fromIterable(buffer)));
+            .as(this::importRows);
 
         return doImport0(importingFlux, FORMAT_XLSX, resultMapper, infoWriter);
     }
@@ -244,10 +248,13 @@ public class ImportHelper<T> {
                    inputStream,
                    format)
             .filter(e -> MapUtils.isNotEmpty(e.getSource()))
-            .as(this::doBuffer)
-            .concatMap(buffer -> this
-                .executeImport(Collections2.filter(buffer, Importing::isSuccess))
-                .thenMany(Flux.fromIterable(buffer)));
+            .as(this::importRows);
+    }
+
+    private Flux<Importing<T>> importRows(Flux<Importing<T>> rows) {
+        return doBuffer(rows)
+            .flatMapSequential(buffer -> executeImport(Collections2.filter(buffer, Importing::isSuccess))
+                .thenMany(Flux.fromIterable(buffer)), concurrency, 1);
     }
 
     private Mono<Void> executeImport(Collection<Importing<T>> buffer) {
