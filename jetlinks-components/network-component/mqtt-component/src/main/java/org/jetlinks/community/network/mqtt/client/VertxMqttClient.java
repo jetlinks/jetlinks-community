@@ -37,8 +37,9 @@ import reactor.core.publisher.Mono;
 import reactor.util.function.Tuple3;
 import reactor.util.function.Tuples;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -52,7 +53,7 @@ import java.util.stream.Stream;
 public class VertxMqttClient implements MqttClient {
 
     @Getter
-    private io.vertx.mqtt.MqttClient client;
+    private volatile io.vertx.mqtt.MqttClient client;
 
     private final Topic<Tuple3<String, FluxSink<MqttMessage>, Integer>> subscriber = Topic.createRoot();
 
@@ -60,18 +61,38 @@ public class VertxMqttClient implements MqttClient {
 
     private volatile boolean loading;
 
-    private final List<Runnable> loadSuccessListener = new CopyOnWriteArrayList<>();
+    private final List<Consumer<io.vertx.mqtt.MqttClient>> loadListeners = new ArrayList<>();
 
     //订阅前缀
     @Setter
     private String topicPrefix;
 
     public void setLoading(boolean loading) {
-        this.loading = loading;
-        if (!loading) {
-            loadSuccessListener.forEach(Runnable::run);
-            loadSuccessListener.clear();
+        setLoading(loading, null);
+    }
+
+    boolean setLoading(boolean loading, io.vertx.mqtt.MqttClient expectedClient) {
+        io.vertx.mqtt.MqttClient current;
+        List<Consumer<io.vertx.mqtt.MqttClient>> listeners;
+        synchronized (this) {
+            current = client;
+            if (expectedClient != null && current != expectedClient) {
+                return false;
+            }
+            this.loading = loading;
+            if (loading) {
+                return true;
+            }
+            listeners = drainLoadListeners();
         }
+        listeners.forEach(listener -> listener.accept(current));
+        return true;
+    }
+
+    private List<Consumer<io.vertx.mqtt.MqttClient>> drainLoadListeners() {
+        List<Consumer<io.vertx.mqtt.MqttClient>> listeners = new ArrayList<>(loadListeners);
+        loadListeners.clear();
+        return listeners;
     }
 
     public boolean isLoading() {
@@ -83,17 +104,16 @@ public class VertxMqttClient implements MqttClient {
     }
 
     public void setClient(io.vertx.mqtt.MqttClient client) {
-        if (this.client != null && this.client != client) {
-            try {
-                this.client.disconnect();
-            } catch (Exception ignore) {
+        setClient(client, false);
+    }
 
-            }
-        }
-        this.client = client;
+    void setClient(io.vertx.mqtt.MqttClient client, boolean connecting) {
         client
             .closeHandler(nil -> log.debug("mqtt client [{}] closed", id))
             .publishHandler(msg -> {
+                if (this.client != client) {
+                    return;
+                }
                 try {
                     MqttMessage mqttMessage = SimpleMqttMessage
                         .builder()
@@ -120,15 +140,32 @@ public class VertxMqttClient implements MqttClient {
                     log.error("handle mqtt message error", e);
                 }
             });
-        if (loading) {
-            loadSuccessListener.add(this::reSubscribe);
-        } else if (isAlive()) {
-            reSubscribe();
+        io.vertx.mqtt.MqttClient previous;
+        boolean reSubscribeNow;
+        synchronized (this) {
+            previous = this.client;
+            this.client = client;
+            if (connecting) {
+                loading = true;
+            }
+            reSubscribeNow = !loading;
+            if (loading) {
+                loadListeners.add(current -> {
+                    if (current == client) {
+                        reSubscribe(client);
+                    }
+                });
+            }
         }
-
+        if (previous != client) {
+            disconnect(previous);
+        }
+        if (reSubscribeNow && client.isConnected()) {
+            reSubscribe(client);
+        }
     }
 
-    private void reSubscribe() {
+    private void reSubscribe(io.vertx.mqtt.MqttClient client) {
         subscriber
             .getAllSubscriber()
             .filter(topic -> !topic.getSubscribers().isEmpty())
@@ -188,8 +225,10 @@ public class VertxMqttClient implements MqttClient {
                 boolean first = sinkTopic.getSubscribers().isEmpty();
                 sinkTopic.subscribe(topicQos);
                 composite.add(() -> {
-                    if (!sinkTopic.unsubscribe(topicQos).isEmpty() && isAlive() && sinkTopic.getSubscribers().isEmpty()) {
-                        client.unsubscribe(convertMqttTopic(completeTopic), result -> {
+                    io.vertx.mqtt.MqttClient current = client;
+                    if (!sinkTopic.unsubscribe(topicQos).isEmpty()
+                        && current != null && current.isConnected() && sinkTopic.getSubscribers().isEmpty()) {
+                        current.unsubscribe(convertMqttTopic(completeTopic), result -> {
                             if (result.succeeded()) {
                                 log.debug("unsubscribe mqtt topic {}", completeTopic);
                             } else {
@@ -200,9 +239,10 @@ public class VertxMqttClient implements MqttClient {
                 });
 
                 //首次订阅
-                if (isAlive() && first) {
+                io.vertx.mqtt.MqttClient current = client;
+                if (first && current != null && current.isConnected()) {
                     log.debug("subscribe mqtt topic {}", completeTopic);
-                    client.subscribe(convertMqttTopic(completeTopic), qos, result -> {
+                    current.subscribe(convertMqttTopic(completeTopic), qos, result -> {
                         if (!result.succeeded()) {
                             sink.error(result.cause());
                         }
@@ -215,7 +255,10 @@ public class VertxMqttClient implements MqttClient {
         });
     }
 
-    private Mono<Void> doPublish(MqttMessage message) {
+    private Mono<Void> doPublish(io.vertx.mqtt.MqttClient client, MqttMessage message) {
+        if (client == null) {
+            return Mono.error(new IllegalStateException("MQTT client is not connected"));
+        }
         return Mono.create((sink) -> {
             ByteBuf payload = message.getPayload();
             Buffer buffer = Buffer.buffer(payload);
@@ -242,17 +285,18 @@ public class VertxMqttClient implements MqttClient {
 
     @Override
     public Mono<Void> publish(MqttMessage message) {
-        if (loading) {
-            return Mono.create(sink -> {
-                loadSuccessListener.add(() -> {
-                    doPublish(message)
-                        .doOnSuccess(sink::success)
-                        .doOnError(sink::error)
-                        .subscribe();
-                });
-            });
-        }
-        return doPublish(message);
+        return Mono.create(sink -> {
+            io.vertx.mqtt.MqttClient current;
+            synchronized (this) {
+                if (loading) {
+                    loadListeners.add(client -> doPublish(client, message)
+                        .subscribe(sink::success, sink::error, sink::success));
+                    return;
+                }
+                current = client;
+            }
+            doPublish(current, message).subscribe(sink::success, sink::error, sink::success);
+        });
     }
 
     @Override
@@ -267,20 +311,32 @@ public class VertxMqttClient implements MqttClient {
 
     @Override
     public void shutdown() {
-        loading = false;
-        if (isAlive()) {
+        io.vertx.mqtt.MqttClient current;
+        List<Consumer<io.vertx.mqtt.MqttClient>> listeners;
+        synchronized (this) {
+            current = client;
+            client = null;
+            loading = false;
+            listeners = drainLoadListeners();
+        }
+        disconnect(current);
+        listeners.forEach(listener -> listener.accept(null));
+    }
+
+    void disconnect(io.vertx.mqtt.MqttClient client) {
+        if (client != null) {
             try {
                 client.disconnect();
-            } catch (Exception ignore) {
-
+            } catch (Exception e) {
+                log.warn("disconnect mqtt client [{}] error", id, e);
             }
-            client = null;
         }
     }
 
     @Override
     public boolean isAlive() {
-        return client != null && client.isConnected();
+        io.vertx.mqtt.MqttClient current = client;
+        return current != null && current.isConnected();
     }
 
     @Override
