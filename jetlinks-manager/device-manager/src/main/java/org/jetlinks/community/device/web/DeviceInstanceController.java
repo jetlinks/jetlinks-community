@@ -615,61 +615,52 @@ public class DeviceInstanceController implements
             .currentReactive()
             .flatMapMany(auth -> this
                 .getDeviceProductDetail(productId)
-                .map(tp4 -> new DeviceExcelImporter(fileManager, webClient, tp4.getT1(), tp4.getT4(), service, auth))
-                .flatMapMany(importer -> importer
-                    .doImport(fileUrl)
-                    .groupBy(
-                        result -> result.isSuccess() && result.getType() == AbstractImporter.ImportResultType.data,
-                        Integer.MAX_VALUE
-                    )
-                    .flatMap(group -> {
-                        // 处理导入成功的设备
-                        if (group.key()) {
-                            return group
-                                .map(result -> Tuples.of(result.getData().getDevice(), result.getData().getTags()))
-                                .as(flux -> handleImportDevice(flux, autoDeploy, speed));
-                        }
-                        // 返回错误信息和导入结果详情文件地址
-                        return group
-                            .map(result -> {
-                                ImportDeviceInstanceResult response = new ImportDeviceInstanceResult();
-                                response.setSuccess(result.isSuccess());
-                                if (StringUtils.hasText(result.getMessage())) {
-                                    response.setMessage(String.format("第%d行：%s", result.getRow(), result.getMessage()));
-                                }
-                                response.setDetailFile(result.getDetailFile());
-                                return response;
-                            });
-                    })
-                )
+                .map(detail -> new DeviceExcelImporter(
+                    fileManager, webClient, detail.getT1(), detail.getT4(), auth,
+                    rows -> saveImportBatch(Flux.fromIterable(rows)
+                                                .map(row -> Tuples.of(row.getDevice(), row.getTags())), autoDeploy),
+                    Math.min(speed, Queues.XS_BUFFER_SIZE)))
+                .flatMapMany(importer -> importer.doImport(fileUrl)
+                                                  .mapNotNull(result -> toImportResponse(importer, result)))
             );
     }
 
-    private Flux<ImportDeviceInstanceResult> handleImportDevice(Flux<Tuple2<DeviceInstanceEntity, List<DeviceTagEntity>>> flux,
-                                                                                                                              boolean autoDeploy,
-                                                                                                                              int speed) {
+    private ImportDeviceInstanceResult toImportResponse(DeviceExcelImporter importer,
+                                                        AbstractImporter.ImportResult<DeviceExcelInfo> result) {
+        if (result.getType() == AbstractImporter.ImportResultType.data && result.isSuccess()) {
+            SaveResult saved = importer.takeSaveResult(result.getData());
+            return saved == null ? null : ImportDeviceInstanceResult.success(saved);
+        }
+        ImportDeviceInstanceResult response = new ImportDeviceInstanceResult();
+        response.setSuccess(result.isSuccess());
+        if (StringUtils.hasText(result.getMessage())) {
+            response.setMessage(String.format("第%d行：%s", result.getRow(), result.getMessage()));
+        }
+        response.setDetailFile(result.getDetailFile());
+        return response;
+    }
+
+    private Flux<ImportDeviceInstanceResult> handleImportDevice(
+        Flux<Tuple2<DeviceInstanceEntity, List<DeviceTagEntity>>> flux, boolean autoDeploy, int speed) {
         return flux
-            .buffer(100)//每100条数据保存一次
-            .map(Flux::fromIterable)
-            .flatMap(buffer -> Mono
-                    .zip(buffer
-                            .map(Tuple2::getT1)
-                            .as(service::save)
-                            .flatMap(res -> {
-                                if (autoDeploy) {
-                                    return service
-                                        .deploy(buffer.map(Tuple2::getT1))
-                                        .then(Mono.just(res));
-                                }
-                                return Mono.just(res);
-                            }),
-                        tagRepository
-                            .save(buffer.flatMapIterable(Tuple2::getT2))
-                            .defaultIfEmpty(SaveResult.of(0, 0)))
-                    .as(transactionalOperator::transactional),
-                Math.min(speed, Queues.XS_BUFFER_SIZE))
-            .map(res -> ImportDeviceInstanceResult.success(res.getT1()))
+            .buffer(100)
+            .flatMap(batch -> saveImportBatch(Flux.fromIterable(batch), autoDeploy),
+                     Math.min(speed, Queues.XS_BUFFER_SIZE))
+            .map(ImportDeviceInstanceResult::success)
             .onErrorResume(err -> Mono.just(ImportDeviceInstanceResult.error(err)));
+    }
+
+    private Mono<SaveResult> saveImportBatch(Flux<Tuple2<DeviceInstanceEntity, List<DeviceTagEntity>>> batch,
+                                             boolean autoDeploy) {
+        Flux<DeviceInstanceEntity> devices = batch.map(Tuple2::getT1);
+        return Mono.zip(
+                       service.save(devices)
+                              .flatMap(saved -> autoDeploy ? service.deploy(devices).then(Mono.just(saved))
+                                                           : Mono.just(saved)),
+                       tagRepository.save(batch.flatMapIterable(Tuple2::getT2))
+                                    .defaultIfEmpty(SaveResult.of(0, 0)))
+                   .as(transactionalOperator::transactional)
+                   .map(Tuple2::getT1);
     }
 
     //获取导出模版

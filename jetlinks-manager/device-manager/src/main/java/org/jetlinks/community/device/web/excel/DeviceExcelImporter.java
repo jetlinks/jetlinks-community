@@ -16,8 +16,10 @@
 package org.jetlinks.community.device.web.excel;
 
 import lombok.Getter;
+import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
 import org.hswebframework.web.api.crud.entity.EntityFactoryHolder;
 import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.validator.CreateGroup;
 import org.hswebframework.web.validator.ValidatorUtils;
 import org.jetlinks.community.device.entity.DeviceProductEntity;
 import org.jetlinks.community.device.service.LocalDeviceInstanceService;
@@ -33,6 +35,8 @@ import reactor.core.publisher.Mono;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
 /**
  * 设备导入.
@@ -51,7 +55,11 @@ public class DeviceExcelImporter extends AbstractImporter<DeviceExcelInfo> {
 
     private final Authentication auth;
 
-    private final LocalDeviceInstanceService deviceService;
+    private final Function<List<DeviceExcelInfo>, Mono<SaveResult>> saveBatch;
+
+    private final int concurrency;
+
+    private final Map<DeviceExcelInfo, SaveResult> savedBatches = new ConcurrentHashMap<>();
 
     public DeviceExcelImporter(FileManager fileManager,
                                WebClient client,
@@ -59,10 +67,21 @@ public class DeviceExcelImporter extends AbstractImporter<DeviceExcelInfo> {
                                List<ConfigPropertyMetadata> configs,
                                LocalDeviceInstanceService deviceService,
                                Authentication auth) {
+        this(fileManager, client, product, configs, auth, null, 1);
+    }
+
+    public DeviceExcelImporter(FileManager fileManager,
+                               WebClient client,
+                               DeviceProductEntity product,
+                               List<ConfigPropertyMetadata> configs,
+                               Authentication auth,
+                               Function<List<DeviceExcelInfo>, Mono<SaveResult>> saveBatch,
+                               int concurrency) {
         super(fileManager, client);
         this.product = product;
-        this.deviceService = deviceService;
         this.auth = auth;
+        this.saveBatch = saveBatch;
+        this.concurrency = concurrency;
         List<PropertyMetadata> tags = product.parseMetadata().getTags();
         for (PropertyMetadata tag : tags) {
             tagMapping.put(tag.getName(), tag);
@@ -74,10 +93,20 @@ public class DeviceExcelImporter extends AbstractImporter<DeviceExcelInfo> {
 
     @Override
     protected Mono<Void> handleData(Flux<DeviceExcelInfo> data) {
-        return data
-            .doOnNext(ValidatorUtils::tryValidate)
-            .map(deviceExcelInfo -> deviceExcelInfo.initDeviceInstance(product,auth))
-            .then();
+        if (saveBatch == null) {
+            return data
+                .doOnNext(ValidatorUtils::tryValidate)
+                .map(info -> info.initDeviceInstance(product, auth))
+                .then();
+        }
+        return data.collectList()
+                   .flatMap(rows -> saveBatch.apply(rows)
+                                             .doOnNext(result -> savedBatches.put(rows.get(0), result)))
+                   .then();
+    }
+
+    public SaveResult takeSaveResult(DeviceExcelInfo firstRow) {
+        return savedBatches.remove(firstRow);
     }
 
     @Override
@@ -90,7 +119,17 @@ public class DeviceExcelImporter extends AbstractImporter<DeviceExcelInfo> {
 
     @Override
     protected void customImport(ImportHelper<DeviceExcelInfo> helper) {
-        helper.fallbackSingle(true);
+        if (saveBatch == null) {
+            helper.fallbackSingle(true);
+        } else {
+            helper.bufferSize(100)
+                  .concurrency(concurrency)
+                  .afterRead(info -> {
+                      ValidatorUtils.tryValidate(info, CreateGroup.class);
+                      ValidatorUtils.tryValidate(info);
+                      info.initDeviceInstance(product, auth);
+                  });
+        }
         for (PropertyMetadata tag : tagMapping.values()) {
             helper.addHeader(tag.getId(), tag.getName());
         }
