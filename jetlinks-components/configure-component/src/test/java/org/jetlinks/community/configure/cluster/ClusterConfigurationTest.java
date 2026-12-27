@@ -36,28 +36,27 @@ class ClusterConfigurationTest {
 
     @Test
     void shouldUseLocalRpcByDefault() {
+        assertStandalone(runner);
+    }
+
+    @Test
+    void shouldIgnoreLegacyNetworkSettings() {
+        assertStandalone(runner.withPropertyValues("jetlinks.cluster.seeds[0]=127.0.0.1:12345",
+                                                   "jetlinks.cluster.port=12345",
+                                                   "jetlinks.cluster.rpc-port=12346"));
+    }
+
+    private static void assertStandalone(ApplicationContextRunner runner) {
         runner.run(context -> {
             assertThat(context).hasSingleBean(RpcManager.class)
                                .hasSingleBean(InternalEventBus.class)
                                .hasSingleBean(RedisClusterManager.class)
                                .doesNotHaveBean(ExtendedCluster.class)
                                .doesNotHaveBean(ScalecubeRpcManager.class);
-            var rpc = context.getBean(RpcManager.class);
+            var rpc = context.getBean("rpcManager", RpcManager.class);
             assertThat(rpc).isInstanceOf(StandaloneRpcManager.class);
             assertThat(rpc.currentServerId()).isEqualTo("default");
         });
-    }
-
-    @Test
-    void shouldIgnoreLegacyNetworkSettings() {
-        runner.withPropertyValues("jetlinks.cluster.seeds[0]=127.0.0.1:12345",
-                                  "jetlinks.cluster.port=12345",
-                                  "jetlinks.cluster.rpc-port=12346")
-              .run(context -> {
-                  assertThat(context).doesNotHaveBean(ExtendedCluster.class)
-                                     .doesNotHaveBean(ScalecubeRpcManager.class);
-                  assertThat(context.getBean("rpcManager")).isInstanceOf(StandaloneRpcManager.class);
-              });
     }
 
     @Test
