@@ -99,6 +99,12 @@ TCP/UDP/MQTT/HTTP、TLS/DTLS、不同厂商、不同设备、不同报文、统�
 ------|----simulator            # 设备模拟器
 ```
 
+## 单机运行
+
+社区版仅支持单机运行。设备指令、会话管理、文件服务和规则调度通过本机 RPC 协作，不启动 ScaleCube 集群 TCP 或 RSocket RPC 监听。旧配置中的种子节点、集群端口和 RPC 端口不再生效。
+
+节点 ID 沿用 `jetlinks.cluster.id`，默认为 `default`。Redis 仍用于共享存储和协调，请保留原有 Redis 配置。
+
 ## Docker 部署说明
 
 生产环境请使用 `docker/run-all`，可直接启动；如用于生产，请先复制 `docker/run-all/.env.example` 为 `.env` 并覆盖为随机强密码：
