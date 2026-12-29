@@ -112,12 +112,30 @@ public class NashornScriptFactory extends JavaScriptFactory {
                 return method.invoke(proxy, args);
             });
 
-        return (ScriptEngine) getScriptEngineMethod
+        ScriptEngine engine = (ScriptEngine) getScriptEngineMethod
             .invoke(engineFactory,
-                    new String[]{"-doe", "--language=es6", "--global-per-engine"},
+                    new String[]{"--language=es6", "--global-per-engine"},
                     NashornScriptFactory.class.getClassLoader(),
                     filter);
 
+        // 所有执行上下文共用这个全局对象，必须在首次编译业务脚本前锁定宿主能力。
+        engine.eval("""
+            (function (global) {
+                function lock(target, name, value) {
+                    Object.defineProperty(target, name, {value: value, writable: false, configurable: false});
+                }
+                ['load', 'loadWithNewGlobal', 'readFully', 'readLine', 'print', 'echo', 'exit', 'quit', 'engine']
+                    .forEach(function (name) { lock(global, name, undefined); });
+
+                // 与平台脚本包装中的空实现保持一致，普通函数仍使用原有的原型方法。
+                var inertFunction = function Function() { return function () {}; };
+                inertFunction.prototype = Function.prototype;
+                lock(Function.prototype, 'constructor', inertFunction);
+                lock(global, 'Function', inertFunction);
+                lock(global, 'eval', function () {});
+            })(this);
+            """);
+        return engine;
     }
 
     @Override
