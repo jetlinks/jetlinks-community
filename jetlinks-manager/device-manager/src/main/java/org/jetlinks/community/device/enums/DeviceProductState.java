@@ -27,8 +27,8 @@ import org.hswebframework.web.dict.I18nEnumDict;
 @Dict("device-product-state")
 @Generated
 public enum DeviceProductState implements I18nEnumDict<Byte> {
-    unregistered("正常", (byte) 0),
-    registered("禁用", (byte) 1),
+    unregistered("未发布", (byte) 0),
+    registered("已发布", (byte) 1),
     other("其它", (byte) -100),
     forbidden("禁用", (byte) -1);
 
