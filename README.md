@@ -53,6 +53,7 @@ TCP/UDP/MQTT/HTTP、TLS/DTLS、不同厂商、不同设备、不同报文、统�
 9. [Redis](https://redis.io/) 缓存数据
 10. [TimescaleDB](https://www.timescale.com/) 时序数据存储（可选）
 11. [PostgreSQL](https://www.postgresql.org) 业务功能数据管理
+12. [Apache IoTDB](https://iotdb.apache.org/) 设备时序数据存储（可选）
 
 ## 架构
 
