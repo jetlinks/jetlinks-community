@@ -19,6 +19,7 @@ import lombok.Generated;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
+import org.hswebframework.web.authorization.Permission;
 import org.jetlinks.community.gateway.external.Message;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 import org.jetlinks.community.gateway.external.SubscriptionProvider;
@@ -66,14 +67,13 @@ public class DeviceMessageSubscriptionProvider implements SubscriptionProvider {
 
     @Override
     public Flux<Message> subscribe(SubscribeRequest request) {
-        return eventBus
-            .subscribe(
-                org.jetlinks.core.event.Subscription.of(
-                    "DeviceMessageSubscriptionProvider:" + request.getAuthentication().getUser().getId(),
-                    new String[]{request.getTopic()},
-                    org.jetlinks.core.event.Subscription.Feature.local,
-                    Subscription.Feature.broker
-                ))
+        return DeviceSubscriptionPermissions
+            .requirePermission(request, Permission.ACTION_QUERY)
+            .flatMapMany(auth -> eventBus.subscribe(Subscription.of(
+                "DeviceMessageSubscriptionProvider:" + auth.getUser().getId(),
+                new String[]{request.getTopic()},
+                Subscription.Feature.local,
+                Subscription.Feature.broker)))
             .map(topicMessage -> Message.success(request.getId(), topicMessage.getTopic(), topicMessage.decode()));
     }
 }
