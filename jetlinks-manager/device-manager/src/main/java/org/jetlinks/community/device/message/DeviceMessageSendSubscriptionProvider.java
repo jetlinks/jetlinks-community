@@ -18,6 +18,7 @@ package org.jetlinks.community.device.message;
 import lombok.AllArgsConstructor;
 import lombok.Generated;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
+import org.hswebframework.web.authorization.Permission;
 import org.hswebframework.web.id.IDGenerator;
 import org.jetlinks.community.device.entity.DeviceInstanceEntity;
 import org.jetlinks.community.gateway.external.Message;
@@ -66,9 +67,13 @@ public class DeviceMessageSendSubscriptionProvider implements SubscriptionProvid
     }
 
     @Override
-    @SuppressWarnings("all")
     public Flux<Message> subscribe(SubscribeRequest request) {
+        return DeviceSubscriptionPermissions
+            .requirePermission(request, Permission.ACTION_SAVE)
+            .flatMapMany(auth -> send(request));
+    }
 
+    private Flux<Message> send(SubscribeRequest request) {
         String topic = request.getTopic();
 
         Map<String, String> variables = TopicUtils.getPathVariables("/device-message-sender/{productId}/{deviceId}", topic);
