@@ -15,6 +15,7 @@
  */
 package org.jetlinks.community.gateway.external.dashboard;
 
+import org.hswebframework.web.authorization.Permission;
 import org.jetlinks.community.dashboard.DashboardManager;
 import org.jetlinks.community.dashboard.MeasurementParameter;
 import org.jetlinks.community.gateway.external.Message;
@@ -52,7 +53,7 @@ public class DashBoardSubscriptionProvider implements SubscriptionProvider {
 
     @Override
     public Flux<Message> subscribe(SubscribeRequest request) {
-        return Flux.defer(() -> {
+        return request.requirePermission("dashboard", Permission.ACTION_QUERY).flatMapMany(auth -> {
             try {
                 Map<String, String> variables = TopicUtils.getPathVariables(
                     "/dashboard/{dashboard}/{object}/{measurement}/{dimension}", request.getTopic());

@@ -55,6 +55,7 @@ public class TcpClientDebugSubscriptionProvider implements SubscriptionProvider 
 
     @Override
     public Flux<String> subscribe(SubscribeRequest request) {
+        DebugAuthenticationHandler.handle(request);
         String id = request.getTopic().split("[/]")[4];
         if (request.getTopic().endsWith("_send")) {
             return send(id, request);
