@@ -16,13 +16,18 @@
 package org.jetlinks.community.notify.manager.message;
 
 import lombok.AllArgsConstructor;
+import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.authorization.User;
+import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.community.gateway.external.Message;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 import org.jetlinks.community.gateway.external.SubscriptionProvider;
 import org.jetlinks.core.event.EventBus;
 import org.jetlinks.core.event.Subscription;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 @Component
 @AllArgsConstructor
@@ -47,13 +52,16 @@ public class NotificationsPublishProvider implements SubscriptionProvider {
 
     @Override
     public Flux<Message> subscribe(SubscribeRequest request) {
-
-        return eventBus
-            .subscribe(Subscription.of(
+        return Mono.fromSupplier(request::getAuthentication)
+            .mapNotNull(Authentication::getUser)
+            .mapNotNull(User::getId)
+            .filter(StringUtils::hasText)
+            .switchIfEmpty(Mono.error(UnAuthorizedException::new))
+            .flatMapMany(userId -> eventBus.subscribe(Subscription.of(
                 "notifications-publisher",
-                "/notifications/user/" + request.getAuthentication().getUser().getId() + "/*/*",
+                "/notifications/user/" + userId + "/*/*",
                 Subscription.Feature.local, Subscription.Feature.broker, Subscription.Feature.safetySerialization
-            ))
+            )))
             .map(msg -> Message.success(request.getId(), msg.getTopic(), msg.bodyToJson(true)));
     }
 }

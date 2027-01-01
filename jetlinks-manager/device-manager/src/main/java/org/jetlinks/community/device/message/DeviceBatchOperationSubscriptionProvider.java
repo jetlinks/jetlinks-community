@@ -19,11 +19,13 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import lombok.Generated;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
-import org.jetlinks.core.utils.TopicUtils;
+import org.hswebframework.web.authorization.Permission;
+import org.jetlinks.community.device.DeviceManagerConstants;
 import org.jetlinks.community.device.entity.DeviceInstanceEntity;
 import org.jetlinks.community.device.service.LocalDeviceInstanceService;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 import org.jetlinks.community.gateway.external.SubscriptionProvider;
+import org.jetlinks.core.utils.TopicUtils;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.scheduler.Schedulers;
@@ -59,6 +61,12 @@ public class DeviceBatchOperationSubscriptionProvider implements SubscriptionPro
 
     @Override
     public Flux<?> subscribe(SubscribeRequest request) {
+        return request
+            .requirePermission(DeviceManagerConstants.Resources.device, Permission.ACTION_SAVE)
+            .flatMapMany(auth -> execute(request));
+    }
+
+    private Flux<?> execute(SubscribeRequest request) {
         String topic = request.getTopic();
 
         @SuppressWarnings("all")
