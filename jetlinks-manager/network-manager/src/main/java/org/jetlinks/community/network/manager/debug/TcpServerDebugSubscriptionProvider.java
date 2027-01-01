@@ -62,6 +62,7 @@ public class TcpServerDebugSubscriptionProvider implements SubscriptionProvider 
 
     @Override
     public Flux<TcpClientMessage> subscribe(SubscribeRequest request) {
+        DebugAuthenticationHandler.handle(request);
         String id = request.getTopic().split("[/]")[4];
 
         return subscribe(id, request);

@@ -20,6 +20,7 @@ import lombok.Generated;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.authorization.Permission;
 import org.hswebframework.web.id.IDGenerator;
+import org.jetlinks.community.device.DeviceManagerConstants;
 import org.jetlinks.community.device.entity.DeviceInstanceEntity;
 import org.jetlinks.community.gateway.external.Message;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
@@ -68,8 +69,8 @@ public class DeviceMessageSendSubscriptionProvider implements SubscriptionProvid
 
     @Override
     public Flux<Message> subscribe(SubscribeRequest request) {
-        return DeviceSubscriptionPermissions
-            .requirePermission(request, Permission.ACTION_SAVE)
+        return request
+            .requirePermission(DeviceManagerConstants.Resources.device, Permission.ACTION_SAVE)
             .flatMapMany(auth -> send(request));
     }
 
