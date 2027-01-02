@@ -18,14 +18,22 @@ package org.jetlinks.community.standalone;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveQuery;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.web.api.crud.entity.QueryParamEntity;
+import org.hswebframework.web.authorization.Authentication;
 import org.hswebframework.web.authorization.Permission;
+import org.hswebframework.web.authorization.ReactiveAuthenticationManager;
 import org.hswebframework.web.authorization.define.MergedAuthorizeDefinition;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
 import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.hswebframework.web.authorization.simple.SimpleAuthentication;
 import org.hswebframework.web.authorization.simple.SimplePermission;
 import org.hswebframework.web.authorization.simple.SimpleUser;
+import org.hswebframework.web.authorization.token.UserToken;
+import org.hswebframework.web.authorization.token.UserTokenManager;
+import org.jetlinks.community.dashboard.Dashboard;
 import org.jetlinks.community.dashboard.DashboardManager;
+import org.jetlinks.community.dashboard.DashboardObject;
+import org.jetlinks.community.dashboard.Measurement;
+import org.jetlinks.community.dashboard.MeasurementDimension;
 import org.jetlinks.community.device.debug.debug.DeviceDebugSubscriptionProvider;
 import org.jetlinks.community.device.debug.debug.DeviceTraceHelper;
 import org.jetlinks.community.device.entity.DeviceInstanceEntity;
@@ -36,6 +44,7 @@ import org.jetlinks.community.gateway.external.DefaultMessagingManager;
 import org.jetlinks.community.gateway.external.Message;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 import org.jetlinks.community.gateway.external.dashboard.DashBoardSubscriptionProvider;
+import org.jetlinks.community.gateway.external.socket.WebSocketMessagingHandler;
 import org.jetlinks.community.network.NetworkManager;
 import org.jetlinks.community.network.manager.debug.MqttClientDebugSubscriptionProvider;
 import org.jetlinks.community.network.manager.debug.MqttServerDebugSubscriptionProvider;
@@ -51,10 +60,14 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.reactivestreams.Publisher;
+import org.springframework.web.reactive.socket.WebSocketMessage;
+import org.springframework.web.reactive.socket.WebSocketSession;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -94,7 +107,6 @@ class SubscriptionProviderPermissionTest {
         "/debug/device/d/trace, device-instance, query",
         "/device-batch/deploy, device-instance, save",
         "/device-batch/state-sync, device-instance, save",
-        "/dashboard/system/memory/usage/current, dashboard, query",
         "/rule-engine/r/n/event/log, rule-instance, query"
     })
     void rejectsBeforeBusinessAccess(String topic, String resource, String action) {
@@ -155,11 +167,51 @@ class SubscriptionProviderPermissionTest {
     }
 
     @Test
-    void dashboardQueryAllowsMeasurementLookup() {
-        when(dashboards.getDashboard("system")).thenReturn(Mono.empty());
-        StepVerifier.create(subscribe("/dashboard/system/memory/usage/current", auth("dashboard", Permission.ACTION_QUERY)))
-            .verifyComplete();
-        verify(dashboards).getDashboard("system");
+    void dashboardRequiresLoginBeforeLookup() {
+        StepVerifier.create(subscribe("/dashboard/device/d/temperature/current", null))
+            .expectError(UnAuthorizedException.class).verify();
+        verifyNoInteractions(dashboards);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"device-instance, result", "dashboard, error"})
+    void dashboardDelegatesToMeasurementWithCurrentIdentity(String resource, String expectedType) {
+        Dashboard dashboard = mock(Dashboard.class);
+        DashboardObject object = mock(DashboardObject.class);
+        Measurement measurement = mock(Measurement.class);
+        MeasurementDimension dimension = mock(MeasurementDimension.class);
+        when(dashboards.getDashboard("device")).thenReturn(Mono.just(dashboard));
+        when(dashboard.getObject("d")).thenReturn(Mono.just(object));
+        when(object.getMeasurement("temperature")).thenReturn(Mono.just(measurement));
+        when(measurement.getDimension("current")).thenReturn(Mono.just(dimension));
+        when(dimension.getValue(any())).thenAnswer(invocation -> Mono.deferContextual(context -> {
+            Authentication current = context.get(Authentication.class);
+            return current.hasPermission("device-instance", Permission.ACTION_QUERY)
+                ? Mono.just(22)
+                : Mono.error(new AccessDenyException());
+        }));
+
+        UserTokenManager tokens = mock(UserTokenManager.class);
+        UserToken token = mock(UserToken.class);
+        ReactiveAuthenticationManager identities = mock(ReactiveAuthenticationManager.class);
+        when(tokens.getByToken("test")).thenReturn(Mono.just(token));
+        when(token.getUserId()).thenReturn("operator");
+        when(identities.getByUserId("operator")).thenReturn(Mono.just(auth(resource, Permission.ACTION_QUERY)));
+        WebSocketSession session = mock(WebSocketSession.class, RETURNS_DEEP_STUBS);
+        when(session.getHandshakeInfo().getUri()).thenReturn(URI.create("ws://localhost/messaging/test"));
+        WebSocketMessage frame = mock(WebSocketMessage.class);
+        when(frame.getType()).thenReturn(WebSocketMessage.Type.TEXT);
+        when(frame.getPayloadAsText()).thenReturn("""
+            {"id":"test","type":"sub","topic":"/dashboard/device/d/temperature/current"}
+            """);
+        when(session.receive()).thenReturn(Flux.just(frame));
+        when(session.textMessage(anyString())).thenReturn(frame);
+        when(session.send(any())).thenAnswer(call -> Flux.from(call.<Publisher<WebSocketMessage>>getArgument(0)).then());
+        when(session.close(any())).thenReturn(Mono.empty());
+
+        StepVerifier.create(new WebSocketMessagingHandler(manager, tokens, identities).handle(session)).verifyComplete();
+        verify(dimension).getValue(any());
+        verify(session).textMessage(contains("\"type\":\"" + expectedType + "\""));
     }
 
     @Test

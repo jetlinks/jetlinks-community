@@ -15,7 +15,6 @@
  */
 package org.jetlinks.community.gateway.external.dashboard;
 
-import org.hswebframework.web.authorization.Permission;
 import org.jetlinks.community.dashboard.DashboardManager;
 import org.jetlinks.community.dashboard.MeasurementParameter;
 import org.jetlinks.community.gateway.external.Message;
@@ -53,19 +52,20 @@ public class DashBoardSubscriptionProvider implements SubscriptionProvider {
 
     @Override
     public Flux<Message> subscribe(SubscribeRequest request) {
-        return request.requirePermission("dashboard", Permission.ACTION_QUERY).flatMapMany(auth -> {
+        return request.requireAuthentication().flatMapMany(auth -> {
+            Map<String, String> variables;
             try {
-                Map<String, String> variables = TopicUtils.getPathVariables(
+                variables = TopicUtils.getPathVariables(
                     "/dashboard/{dashboard}/{object}/{measurement}/{dimension}", request.getTopic());
-                return dashboardManager.getDashboard(variables.get("dashboard"))
-                    .flatMap(dashboard -> dashboard.getObject(variables.get("object")))
-                    .flatMap(object -> object.getMeasurement(variables.get("measurement")))
-                    .flatMap(measurement -> measurement.getDimension(variables.get("dimension")))
-                    .flatMapMany(dimension -> dimension.getValue(MeasurementParameter.of(request.getParameter())))
-                    .map(val -> Message.success(request.getId(), request.getTopic(), val));
             } catch (Exception e) {
                 return Flux.error(new IllegalArgumentException("topic格式错误,正确格式:/dashboard/{dashboard}/{object}/{measurement}/{dimension}", e));
             }
+            return dashboardManager.getDashboard(variables.get("dashboard"))
+                .flatMap(dashboard -> dashboard.getObject(variables.get("object")))
+                .flatMap(object -> object.getMeasurement(variables.get("measurement")))
+                .flatMap(measurement -> measurement.getDimension(variables.get("dimension")))
+                .flatMapMany(dimension -> dimension.getValue(MeasurementParameter.of(request.getParameter())))
+                .map(val -> Message.success(request.getId(), request.getTopic(), val));
         });
     }
 }

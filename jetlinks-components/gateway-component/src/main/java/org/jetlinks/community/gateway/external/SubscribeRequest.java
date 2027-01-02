@@ -46,15 +46,20 @@ public class SubscribeRequest implements ValueObject {
         return parameter;
     }
 
+    /** 在订阅时获取请求身份，缺少身份时以 {@link UnAuthorizedException} 终止。 */
+    public Mono<Authentication> requireAuthentication() {
+        return Mono.fromSupplier(this::getAuthentication)
+                   .switchIfEmpty(Mono.error(UnAuthorizedException::new));
+    }
+
     /**
      * 在订阅时校验业务指定的资源和动作，仅在授权通过后返回当前请求身份。
      * 身份缺失或权限不足时分别以 {@link UnAuthorizedException} 或 {@link AccessDenyException} 终止。
      */
     public Mono<Authentication> requirePermission(String resource, String action) {
-        return Mono.fromSupplier(this::getAuthentication)
-                   .switchIfEmpty(Mono.error(UnAuthorizedException::new))
-                   .filter(auth -> auth.hasPermission(resource, action))
-                   .switchIfEmpty(Mono.error(() -> new AccessDenyException.NoStackTrace(resource, Set.of(action))));
+        return requireAuthentication()
+            .filter(auth -> auth.hasPermission(resource, action))
+            .switchIfEmpty(Mono.error(() -> new AccessDenyException.NoStackTrace(resource, Set.of(action))));
     }
 
     public static SubscribeRequest of(MessagingRequest request,
