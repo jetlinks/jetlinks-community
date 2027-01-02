@@ -11,6 +11,6 @@
 | 设备消息、当前状态、诊断追踪 | `device-instance:query` |
 | 设备指令下发、批量部署、批量状态同步 | `device-instance:save` |
 | TCP、MQTT 客户端和服务端调试 | `network-config:save` |
-| 仪表盘实时数据 | `dashboard:query` |
+| 仪表盘实时数据 | 校验登录身份，取值权限由对应业务实现判断。`dashboard:query` 用于查询仪表盘和指标定义 |
 | 规则实例事件及日志 | `rule-instance:query`，由规则引擎组件注册查询动作 |
 | 个人通知 | 仅限当前登录用户本人 |
