@@ -15,14 +15,21 @@
  */
 package org.jetlinks.community.network.manager.debug;
 
+import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.authorization.Permission;
 import org.hswebframework.web.authorization.exception.AccessDenyException;
+import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 
 public class DebugAuthenticationHandler {
 
-    public static void handle(SubscribeRequest request){
-        if (!request.getAuthentication().hasPermission("network-config", "save")) {
-          throw new AccessDenyException();
+    public static void handle(SubscribeRequest request) {
+        Authentication auth = request.getAuthentication();
+        if (auth == null) {
+            throw new UnAuthorizedException();
+        }
+        if (!auth.hasPermission("network-config", Permission.ACTION_SAVE)) {
+            throw new AccessDenyException();
         }
     }
 

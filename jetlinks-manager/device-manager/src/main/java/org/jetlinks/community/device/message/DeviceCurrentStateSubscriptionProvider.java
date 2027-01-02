@@ -18,6 +18,8 @@ package org.jetlinks.community.device.message;
 import lombok.AllArgsConstructor;
 import lombok.Generated;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
+import org.hswebframework.web.authorization.Permission;
+import org.jetlinks.community.device.DeviceManagerConstants;
 import org.jetlinks.community.device.entity.DeviceInstanceEntity;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 import org.jetlinks.community.gateway.external.SubscriptionProvider;
@@ -56,9 +58,14 @@ public class DeviceCurrentStateSubscriptionProvider implements SubscriptionProvi
     }
 
     @Override
-    @SuppressWarnings("all")
-    @Generated
     public Flux<Map<String, Object>> subscribe(SubscribeRequest request) {
+        return request
+            .requirePermission(DeviceManagerConstants.Resources.device, Permission.ACTION_QUERY)
+            .flatMapMany(auth -> queryState(request));
+    }
+
+    @SuppressWarnings("all")
+    private Flux<Map<String, Object>> queryState(SubscribeRequest request) {
         List<Object> deviceId = request
             .get("deviceId")
             .map(CastUtils::castArray)
