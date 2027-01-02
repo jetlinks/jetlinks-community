@@ -17,9 +17,11 @@ package org.jetlinks.community.device.debug.debug;
 
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.jetlinks.core.utils.TopicUtils;
+import org.hswebframework.web.authorization.Permission;
+import org.jetlinks.community.device.DeviceManagerConstants;
 import org.jetlinks.community.gateway.external.SubscribeRequest;
 import org.jetlinks.community.gateway.external.SubscriptionProvider;
+import org.jetlinks.core.utils.TopicUtils;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
@@ -47,10 +49,14 @@ public class DeviceDebugSubscriptionProvider implements SubscriptionProvider {
 
     @Override
     public Flux<?> subscribe(SubscribeRequest request) {
-        String deviceId = TopicUtils
-            .getPathVariables("/debug/device/{deviceId}/trace", request.getTopic())
-            .get("deviceId");
-        return traceHelper.startTracing(deviceId);
+        return request
+            .requirePermission(DeviceManagerConstants.Resources.device, Permission.ACTION_QUERY)
+            .flatMapMany(auth -> {
+                String deviceId = TopicUtils
+                    .getPathVariables("/debug/device/{deviceId}/trace", request.getTopic())
+                    .get("deviceId");
+                return traceHelper.startTracing(deviceId);
+            });
     }
 
 }
