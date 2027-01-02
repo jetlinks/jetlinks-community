@@ -17,10 +17,14 @@ package org.jetlinks.community.gateway.external;
 
 import lombok.*;
 import org.hswebframework.web.authorization.Authentication;
+import org.hswebframework.web.authorization.exception.AccessDenyException;
+import org.hswebframework.web.authorization.exception.UnAuthorizedException;
 import org.jetlinks.community.ValueObject;
 import org.jetlinks.community.gateway.external.socket.MessagingRequest;
+import reactor.core.publisher.Mono;
 
 import java.util.Map;
+import java.util.Set;
 
 @Getter
 @Setter
@@ -42,6 +46,21 @@ public class SubscribeRequest implements ValueObject {
         return parameter;
     }
 
+    /** 在订阅时获取请求身份，缺少身份时以 {@link UnAuthorizedException} 终止。 */
+    public Mono<Authentication> requireAuthentication() {
+        return Mono.fromSupplier(this::getAuthentication)
+                   .switchIfEmpty(Mono.error(UnAuthorizedException::new));
+    }
+
+    /**
+     * 在订阅时校验业务指定的资源和动作，仅在授权通过后返回当前请求身份。
+     * 身份缺失或权限不足时分别以 {@link UnAuthorizedException} 或 {@link AccessDenyException} 终止。
+     */
+    public Mono<Authentication> requirePermission(String resource, String action) {
+        return requireAuthentication()
+            .filter(auth -> auth.hasPermission(resource, action))
+            .switchIfEmpty(Mono.error(() -> new AccessDenyException.NoStackTrace(resource, Set.of(action))));
+    }
 
     public static SubscribeRequest of(MessagingRequest request,
                                       Authentication authentication) {

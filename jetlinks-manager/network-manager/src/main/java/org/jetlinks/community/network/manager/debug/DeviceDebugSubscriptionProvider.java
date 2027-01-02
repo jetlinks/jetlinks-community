@@ -20,6 +20,7 @@ import com.alibaba.fastjson.serializer.SerializerFeature;
 import io.opentelemetry.semconv.trace.attributes.SemanticAttributes;
 import lombok.*;
 import lombok.extern.slf4j.Slf4j;
+import org.hswebframework.web.authorization.Permission;
 import org.hswebframework.web.id.IDGenerator;
 import org.jetlinks.core.device.DeviceRegistry;
 import org.jetlinks.core.event.EventBus;
@@ -70,10 +71,14 @@ public class DeviceDebugSubscriptionProvider implements SubscriptionProvider {
 
     @Override
     public Flux<?> subscribe(SubscribeRequest request) {
-        String deviceId = TopicUtils
-            .getPathVariables("/debug/device/{deviceId}/trace", request.getTopic())
-            .get("deviceId");
-        return startDebug(deviceId);
+        return request
+            .requirePermission("device-instance", Permission.ACTION_QUERY)
+            .flatMapMany(auth -> {
+                String deviceId = TopicUtils
+                    .getPathVariables("/debug/device/{deviceId}/trace", request.getTopic())
+                    .get("deviceId");
+                return startDebug(deviceId);
+            });
     }
 
     /**
